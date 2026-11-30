@@ -2,24 +2,33 @@ import { useEffect, useRef } from "react";
 import gsap from "gsap";
 import AnimatedGirl from "./AnimatedGirl";
 
-const LETTERS = "PORTFOLiO".split("");
-const LEFT_LETTERS = LETTERS.slice(0, 4); // PORT
-const RIGHT_LETTERS = LETTERS.slice(4); // FOLiO
-const MID_INDEX = (LETTERS.length - 1) / 2;
+const LEFT_LETTERS = "FULLSTACK".split("");
+const RIGHT_LETTERS = "DEVELOPER".split("");
+const LEFT_COUNT = LEFT_LETTERS.length; // 9
+const TOTAL_LETTERS = LEFT_COUNT + RIGHT_LETTERS.length; // 18
+const MID_INDEX = (TOTAL_LETTERS - 1) / 2;
 
 const DEFAULT_GIRL_METRICS = {
   centerRatio: 0.5,
   leftExtentRatio: 0.21,
   rightExtentRatio: 0.21,
+  topRatio: 0.04,
+  bottomRatio: 0.98,
 };
+
+const girlMetricsCache = new Map();
 
 const measureGirlVisualMetrics = (img) => {
   if (!img || !img.naturalWidth || !img.naturalHeight) {
     return DEFAULT_GIRL_METRICS;
   }
 
+  const cacheKey = `${img.currentSrc || img.src}|${img.naturalWidth}x${img.naturalHeight}`;
+  const cached = girlMetricsCache.get(cacheKey);
+  if (cached) return cached;
+
   try {
-    const sampleW = 240;
+    const sampleW = 180;
     const sampleH = Math.max(
       1,
       Math.round((img.naturalHeight / img.naturalWidth) * sampleW)
@@ -33,22 +42,24 @@ const measureGirlVisualMetrics = (img) => {
     ctx.drawImage(img, 0, 0, sampleW, sampleH);
     const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
 
-    // Find vertical bounds of opaque pixels
+    // Find vertical bounds of opaque pixels (early-exit per row)
     let minY = sampleH;
     let maxY = -1;
     for (let y = 0; y < sampleH; y++) {
+      const rowOffset = y * sampleW * 4;
       for (let x = 0; x < sampleW; x++) {
-        if (data[(y * sampleW + x) * 4 + 3] > 24) {
+        if (data[rowOffset + x * 4 + 3] > 24) {
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
+          break;
         }
       }
     }
     if (maxY <= minY) return DEFAULT_GIRL_METRICS;
 
-    // Scan torso/waist band (36% - 72% down her height) where PORT | FOLiO sits
-    const bandStart = Math.floor(minY + (maxY - minY) * 0.36);
-    const bandEnd = Math.ceil(minY + (maxY - minY) * 0.72);
+    // Scan body band (26% - 64% down her height) where FULLSTACK | DEVELOPER sits
+    const bandStart = Math.floor(minY + (maxY - minY) * 0.26);
+    const bandEnd = Math.ceil(minY + (maxY - minY) * 0.64);
 
     let bandMinX = sampleW;
     let bandMaxX = -1;
@@ -56,14 +67,25 @@ const measureGirlVisualMetrics = (img) => {
     let rowCount = 0;
 
     for (let y = bandStart; y <= bandEnd; y++) {
+      const rowOffset = y * sampleW * 4;
       let rowMin = sampleW;
       let rowMax = -1;
+
       for (let x = 0; x < sampleW; x++) {
-        if (data[(y * sampleW + x) * 4 + 3] > 24) {
-          if (x < rowMin) rowMin = x;
-          if (x > rowMax) rowMax = x;
+        if (data[rowOffset + x * 4 + 3] > 24) {
+          rowMin = x;
+          break;
         }
       }
+      if (rowMin < sampleW) {
+        for (let x = sampleW - 1; x >= rowMin; x--) {
+          if (data[rowOffset + x * 4 + 3] > 24) {
+            rowMax = x;
+            break;
+          }
+        }
+      }
+
       if (rowMax >= rowMin) {
         if (rowMin < bandMinX) bandMinX = rowMin;
         if (rowMax > bandMaxX) bandMaxX = rowMax;
@@ -75,11 +97,15 @@ const measureGirlVisualMetrics = (img) => {
     if (bandMaxX <= bandMinX || rowCount === 0) return DEFAULT_GIRL_METRICS;
 
     const avgCenter = centerSum / rowCount;
-    return {
+    const metrics = {
       centerRatio: avgCenter / sampleW,
       leftExtentRatio: Math.max(0.12, (avgCenter - bandMinX) / sampleW),
       rightExtentRatio: Math.max(0.12, (bandMaxX - avgCenter) / sampleW),
+      topRatio: minY / sampleH,
+      bottomRatio: (maxY + 1) / sampleH,
     };
+    girlMetricsCache.set(cacheKey, metrics);
+    return metrics;
   } catch {
     return DEFAULT_GIRL_METRICS;
   }
@@ -88,7 +114,9 @@ const measureGirlVisualMetrics = (img) => {
 export default function Hero() {
   const heroRef = useRef(null);
   const glowRef = useRef(null);
+  const wordmarkWrapRef = useRef(null);
   const wordmarkRef = useRef(null);
+  const letterHitsRef = useRef([]);
   const isReadyRef = useRef(false);
   const reducedMotionRef = useRef(false);
   const hoveredIndexRef = useRef(null);
@@ -108,8 +136,20 @@ export default function Hero() {
     let handleResize;
     let handleImgLoad;
     let resizeObserver;
+    let intersectionObserver;
+    let resizeRafId = 0;
+    let mouseRafId = 0;
+    let glowIdleTween;
+    let sparkleIdleTween;
     let isMounted = true;
+    let isInView = true;
     let girlMetrics = DEFAULT_GIRL_METRICS;
+    let cachedOffsets = {
+      leftX: 0,
+      rightX: 0,
+      girlOffsetX: 0,
+      wordmarkOffsetY: 0,
+    };
 
     const ctx = gsap.context(() => {
       const root = heroRef.current;
@@ -117,25 +157,94 @@ export default function Hero() {
 
       const letters = gsap.utils.toArray(".letter-inner", root);
       const letterMasks = gsap.utils.toArray(".letter-mask", root);
+      letterHitsRef.current = gsap.utils.toArray(".letter-hit", root);
+
       const leftEl = root.querySelector(".wordmark-left");
       const rightEl = root.querySelector(".wordmark-right");
+      const h1El = root.querySelector("h1");
       const girlEl = root.querySelector(".hero-girl");
       const girlFloatEl = root.querySelector(".hero-girl-float");
       const girlCenterEl = root.querySelector(".hero-girl-center");
       const girlImg = root.querySelector(".hero-girl-img");
+      const bottomGlowEl = root.querySelector(".hero-bottom-glow");
+      const sparkleEl = root.querySelector(".hero-sparkle");
+
+      let lastRootW = root.clientWidth;
+      let lastRootH = root.clientHeight;
 
       const getLayoutOffsets = () => {
         if (!root || !leftEl || !rightEl || !girlImg) {
-          return { leftX: 0, rightX: 0, girlOffsetX: 0 };
+          return { leftX: 0, rightX: 0, girlOffsetX: 0, wordmarkOffsetY: 0 };
         }
 
         const heroRect = root.getBoundingClientRect();
-        const leftRect = leftEl.getBoundingClientRect();
-        const rightRect = rightEl.getBoundingClientRect();
+        const isMobile = heroRect.width < 640;
+        const isDesktop = heroRect.width >= 1024;
 
-        const heroCenter = heroRect.left + heroRect.width / 2;
         const wmScale =
           Number(gsap.getProperty(wordmarkRef.current, "scale")) || 1;
+
+        const boxW = girlImg.clientWidth || 320;
+        const boxH = girlImg.clientHeight || 480;
+        const hasNatural =
+          girlImg.naturalWidth > 0 && girlImg.naturalHeight > 0;
+        const natRatio = hasNatural
+          ? girlImg.naturalWidth / girlImg.naturalHeight
+          : boxW / boxH;
+        const renderedW = Math.min(boxW, boxH * natRatio);
+        const renderedH = hasNatural ? renderedW / natRatio : boxH;
+        const imgW = isDesktop ? boxW : renderedW;
+
+        const girlOffsetX = (0.5 - girlMetrics.centerRatio) * imgW;
+
+        const girlBoxTopY = heroRect.bottom - boxH;
+        const visualTopY =
+          heroRect.bottom - renderedH + girlMetrics.topRatio * renderedH;
+        const visualBottomY =
+          heroRect.bottom - renderedH + girlMetrics.bottomRatio * renderedH;
+        const visualHeight = Math.max(1, visualBottomY - visualTopY);
+
+        // Mobile (< 640px): FULLSTACK / DEVELOPER stacked big & bold clearly above girl & sparkle
+        if (isMobile) {
+          let wordmarkOffsetY = 0;
+          if (wordmarkWrapRef.current) {
+            const wrapRect = wordmarkWrapRef.current.getBoundingClientRect();
+            const currentWrapY =
+              Number(gsap.getProperty(wordmarkWrapRef.current, "y")) || 0;
+            const baseWrapCenterY =
+              wrapRect.top + wrapRect.height / 2 - currentWrapY;
+
+            const wordmarkVisualH = h1El
+              ? h1El.getBoundingClientRect().height / wmScale
+              : wrapRect.height;
+            const halfWordmarkH = wordmarkVisualH / 2;
+
+            const topAnchorY = Math.min(girlBoxTopY, visualTopY);
+            const gapAboveGirl = Math.max(32, heroRect.height * 0.045);
+
+            const desiredTargetY = topAnchorY - halfWordmarkH - gapAboveGirl;
+            const minTargetY =
+              heroRect.top +
+              halfWordmarkH +
+              Math.max(36, heroRect.height * 0.06);
+            const targetWordmarkY = Math.max(minTargetY, desiredTargetY);
+
+            wordmarkOffsetY = targetWordmarkY - baseWrapCenterY;
+          }
+
+          return {
+            girlOffsetX,
+            wordmarkOffsetY,
+            leftX: 0,
+            rightX: 0,
+          };
+        }
+
+        // Tablet (640px - 1023px) & Desktop (>= 1024px): side-by-side around the girl
+        const leftRect = leftEl.getBoundingClientRect();
+        const rightRect = rightEl.getBoundingClientRect();
+        const heroCenter = heroRect.left + heroRect.width / 2;
+
         const currentWordX =
           Number(gsap.getProperty(wordmarkRef.current, "x")) || 0;
         const currentLeftX = Number(gsap.getProperty(leftEl, "x")) || 0;
@@ -154,38 +263,72 @@ export default function Hero() {
         const leftWidth = leftRect.width / wmScale;
         const rightWidth = rightRect.width / wmScale;
 
-        const imgW = girlImg.clientWidth || 320;
-        const girlOffsetX = (0.5 - girlMetrics.centerRatio) * imgW;
+        const clearance = Math.max(8, Math.min(22, heroRect.width * 0.012));
+        const maxExtentRatio = Math.max(
+          girlMetrics.leftExtentRatio,
+          girlMetrics.rightExtentRatio
+        );
+        const maxHalfGapRatio = isDesktop ? 0.075 : 0.24;
+        const centerHalfGap = Math.min(
+          maxExtentRatio * imgW + clearance,
+          heroRect.width * maxHalfGapRatio
+        );
 
-        const clearance = Math.max(14, Math.min(34, heroRect.width * 0.024));
-        const leftHalfGap = Math.min(
-          girlMetrics.leftExtentRatio * imgW + clearance,
-          heroRect.width * 0.14
-        );
-        const rightHalfGap = Math.min(
-          girlMetrics.rightExtentRatio * imgW + clearance,
-          heroRect.width * 0.14
-        );
-        const opticalLeftNudge = Math.min(8, clearance * 0.25);
+        const edgePad = Math.max(6, heroRect.width * 0.008);
+        let targetLeftRight;
+        let targetRightLeft;
 
-        // Keep wordmark cleanly inside viewport edges on narrow screens
-        const edgePad = Math.max(12, heroRect.width * 0.025);
-        const desiredLeftRight = heroCenter - leftHalfGap + opticalLeftNudge;
-        const minLeftRight = Math.min(
-          heroCenter - 10,
-          heroRect.left + edgePad + leftWidth
-        );
-        const targetLeftRight = Math.max(desiredLeftRight, minLeftRight);
+        if (isDesktop) {
+          const desiredLeftRight = heroCenter - centerHalfGap;
+          const minLeftRight = Math.min(
+            heroCenter - 10,
+            heroRect.left + edgePad + leftWidth
+          );
+          targetLeftRight = Math.max(desiredLeftRight, minLeftRight);
 
-        const desiredRightLeft = heroCenter + rightHalfGap;
-        const maxRightLeft = Math.max(
-          heroCenter + 10,
-          heroRect.right - edgePad - rightWidth
-        );
-        const targetRightLeft = Math.min(desiredRightLeft, maxRightLeft);
+          const desiredRightLeft = heroCenter + centerHalfGap;
+          const maxRightLeft = Math.max(
+            heroCenter + 10,
+            heroRect.right - edgePad - rightWidth
+          );
+          targetRightLeft = Math.min(desiredRightLeft, maxRightLeft);
+        } else {
+          const maxLeftHalfGap = Math.max(
+            10,
+            heroCenter - (heroRect.left + edgePad + leftWidth)
+          );
+          const maxRightHalfGap = Math.max(
+            10,
+            heroRect.right - edgePad - rightWidth - heroCenter
+          );
+          const symmetricHalfGap = Math.min(
+            centerHalfGap,
+            maxLeftHalfGap,
+            maxRightHalfGap
+          );
+          targetLeftRight = heroCenter - symmetricHalfGap;
+          targetRightLeft = heroCenter + symmetricHalfGap;
+        }
+
+        let wordmarkOffsetY = 0;
+        if (!isDesktop && wordmarkWrapRef.current) {
+          const wrapRect = wordmarkWrapRef.current.getBoundingClientRect();
+          const currentWrapY =
+            Number(gsap.getProperty(wordmarkWrapRef.current, "y")) || 0;
+          const baseWrapCenterY =
+            wrapRect.top + wrapRect.height / 2 - currentWrapY;
+
+          const rawTargetY = visualTopY + visualHeight * 0.38;
+          const clampedTargetY = Math.max(
+            heroRect.top + heroRect.height * 0.25,
+            Math.min(heroRect.bottom - heroRect.height * 0.22, rawTargetY)
+          );
+          wordmarkOffsetY = clampedTargetY - baseWrapCenterY;
+        }
 
         return {
           girlOffsetX,
+          wordmarkOffsetY,
           leftX: targetLeftRight - baseLeftRight,
           rightX: targetRightLeft - baseRightLeft,
         };
@@ -193,19 +336,37 @@ export default function Hero() {
 
       const syncCentering = (smooth = false) => {
         if (!isMounted) return;
-        if (girlImg?.complete && girlImg.naturalWidth > 0) {
-          girlMetrics = measureGirlVisualMetrics(girlImg);
+
+        cachedOffsets = getLayoutOffsets();
+        const { girlOffsetX, wordmarkOffsetY, leftX, rightX } = cachedOffsets;
+
+        const shouldAnimate = smooth && !reducedMotionRef.current;
+
+        if (wordmarkWrapRef.current) {
+          if (shouldAnimate) {
+            gsap.to(wordmarkWrapRef.current, {
+              y: wordmarkOffsetY,
+              duration: 0.45,
+              ease: "power2.out",
+              overwrite: "auto",
+              force3D: true,
+            });
+          } else {
+            gsap.set(wordmarkWrapRef.current, {
+              y: wordmarkOffsetY,
+              force3D: true,
+            });
+          }
         }
 
-        const { girlOffsetX, leftX, rightX } = getLayoutOffsets();
-
-        if (smooth && isReadyRef.current) {
+        if (shouldAnimate && isReadyRef.current) {
           if (girlCenterEl) {
             gsap.to(girlCenterEl, {
               x: girlOffsetX,
               duration: 0.45,
               ease: "power2.out",
               overwrite: "auto",
+              force3D: true,
             });
           }
           gsap.to(leftEl, {
@@ -213,30 +374,54 @@ export default function Hero() {
             duration: 0.45,
             ease: "power2.out",
             overwrite: "auto",
+            force3D: true,
           });
           gsap.to(rightEl, {
             x: rightX,
             duration: 0.45,
             ease: "power2.out",
             overwrite: "auto",
+            force3D: true,
           });
           return;
         }
 
         if (girlCenterEl) {
-          gsap.set(girlCenterEl, { x: girlOffsetX });
+          gsap.set(girlCenterEl, { x: girlOffsetX, force3D: true });
         }
         if (isReadyRef.current) {
-          gsap.set(leftEl, { x: leftX });
-          gsap.set(rightEl, { x: rightX });
+          gsap.set(leftEl, { x: leftX, force3D: true });
+          gsap.set(rightEl, { x: rightX, force3D: true });
         }
+      };
+
+      const scheduleSync = () => {
+        if (resizeRafId) return;
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          if (!isMounted || !root) return;
+          const w = root.clientWidth;
+          const h = root.clientHeight;
+          if (w === lastRootW && h === lastRootH) return;
+          lastRootW = w;
+          lastRootH = h;
+          syncCentering(false);
+        });
       };
 
       if (girlImg) {
         if (girlImg.complete && girlImg.naturalWidth > 0) {
           girlMetrics = measureGirlVisualMetrics(girlImg);
+          girlImg.decode?.().catch(() => {});
         } else {
-          handleImgLoad = () => {
+          handleImgLoad = async () => {
+            if (!isMounted) return;
+            try {
+              await girlImg.decode?.();
+            } catch {
+              // ignore decode errors
+            }
+            if (!isMounted) return;
             girlMetrics = measureGirlVisualMetrics(girlImg);
             syncCentering(true);
           };
@@ -251,67 +436,114 @@ export default function Hero() {
           y: 0,
           scale: 1,
           rotate: 0,
+          willChange: "auto",
         });
         gsap.set(glowRef.current, { opacity: 1, scale: 1 });
         gsap.set(letterMasks, { overflow: "visible" });
         isReadyRef.current = true;
         syncCentering(false);
-        gsap.set(".hero-girl", {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          rotate: 0,
-        });
-        gsap.set(".hero-sparkle", { opacity: 1, scale: 1, rotate: 0 });
+        if (girlEl) {
+          gsap.set(girlEl, {
+            opacity: 1,
+            y: 0,
+            scale: 1,
+            rotate: 0,
+          });
+        }
+        if (sparkleEl) {
+          gsap.set(sparkleEl, { opacity: 1, scale: 1, rotate: 0 });
+        }
         return;
       }
+
+      // Compute initial offsets once before timeline starts
+      cachedOffsets = getLayoutOffsets();
 
       // Initial states
       gsap.set(letters, {
         opacity: 0,
         yPercent: 112,
         scale: 0.94,
-        rotate: (i) => (i - MID_INDEX) * 1.15,
+        rotate: (i) => (i - MID_INDEX) * 0.65,
         transformOrigin: "50% 100%",
+        force3D: true,
       });
-      gsap.set(leftEl, { transformOrigin: "100% 50%" });
-      gsap.set(rightEl, { transformOrigin: "0% 50%" });
+      gsap.set(leftEl, { transformOrigin: "100% 50%", force3D: true });
+      gsap.set(rightEl, { transformOrigin: "0% 50%", force3D: true });
 
-      gsap.set(girlCenterEl, { x: () => getLayoutOffsets().girlOffsetX });
+      if (wordmarkWrapRef.current) {
+        gsap.set(wordmarkWrapRef.current, {
+          y: cachedOffsets.wordmarkOffsetY,
+          force3D: true,
+        });
+      }
+      if (girlCenterEl) {
+        gsap.set(girlCenterEl, {
+          x: cachedOffsets.girlOffsetX,
+          force3D: true,
+        });
+      }
 
-      gsap.set(".hero-girl", {
-        y: () =>
-          Math.max((girlEl?.offsetHeight || 0) * 0.82, window.innerHeight * 0.48),
-        scale: 0.9,
-        rotate: -1.4,
-        opacity: 0,
-        transformOrigin: "50% 100%",
-      });
-      gsap.set(".hero-bottom-glow", { scaleY: 0, scaleX: 0.72, opacity: 0 });
-      gsap.set(".hero-sparkle", { scale: 0, rotate: -25, opacity: 0 });
+      const initialGirlY = Math.max(
+        (girlEl?.offsetHeight || 0) * 0.82,
+        window.innerHeight * 0.48
+      );
+      if (girlEl) {
+        gsap.set(girlEl, {
+          y: initialGirlY,
+          scale: 0.9,
+          rotate: -1.4,
+          opacity: 0,
+          transformOrigin: "50% 100%",
+          force3D: true,
+        });
+      }
+      if (bottomGlowEl) {
+        gsap.set(bottomGlowEl, {
+          scaleY: 0,
+          scaleX: 0.72,
+          opacity: 0,
+          force3D: true,
+        });
+      }
+      if (sparkleEl) {
+        gsap.set(sparkleEl, {
+          scale: 0,
+          rotate: -25,
+          opacity: 0,
+          force3D: true,
+        });
+      }
 
       const tl = gsap.timeline({
         delay: 0.06,
         onComplete: () => {
           isReadyRef.current = true;
+          gsap.set(letterMasks, { overflow: "visible" });
+          gsap.set(letters, { willChange: "auto" });
           syncCentering(true);
 
-          // Subtle ambient breathing on background glow + sparkle
-          gsap.to(glowRef.current, {
+          glowIdleTween = gsap.to(glowRef.current, {
             scale: 1.06,
             duration: 4.4,
             repeat: -1,
             yoyo: true,
             ease: "sine.inOut",
+            force3D: true,
+            paused: !isInView,
           });
-          gsap.to(".hero-sparkle", {
-            scale: 1.07,
-            rotate: 5,
-            duration: 3.0,
-            repeat: -1,
-            yoyo: true,
-            ease: "sine.inOut",
-          });
+          if (sparkleEl) {
+            sparkleIdleTween = gsap.to(sparkleEl, {
+              scale: 1.07,
+              rotate: 5,
+              duration: 3.0,
+              repeat: -1,
+              yoyo: true,
+              ease: "sine.inOut",
+              force3D: true,
+              paused: !isInView,
+            });
+          }
         },
       });
 
@@ -323,6 +555,7 @@ export default function Hero() {
           scale: 1,
           duration: 0.95,
           ease: "power3.out",
+          force3D: true,
         },
         0
       )
@@ -331,7 +564,7 @@ export default function Hero() {
           {
             opacity: 1,
             duration: 0.32,
-            stagger: { each: 0.042, from: "edges" },
+            stagger: { each: 0.028, from: "edges" },
             ease: "power2.out",
           },
           0
@@ -343,8 +576,9 @@ export default function Hero() {
             scale: 1,
             rotate: 0,
             duration: 0.95,
-            stagger: { each: 0.042, from: "edges" },
+            stagger: { each: 0.028, from: "edges" },
             ease: "power4.out",
+            force3D: true,
           },
           0
         )
@@ -356,6 +590,7 @@ export default function Hero() {
             opacity: 1,
             duration: 1.1,
             ease: "power2.out",
+            force3D: true,
           },
           0.04
         )
@@ -368,48 +603,52 @@ export default function Hero() {
             scale: 0.986,
             duration: 0.3,
             ease: "sine.inOut",
+            force3D: true,
           },
           "charge"
         )
         .to(
-          ".hero-bottom-glow",
+          bottomGlowEl,
           {
             scaleY: 1,
             scaleX: 1,
             opacity: 0.85,
             duration: 0.55,
             ease: "power2.inOut",
+            force3D: true,
           },
           "charge+=0.02"
         )
 
         // 3. Parting leads smoothly so the curtain opens for the avatar
         .addLabel("part", "charge+=0.3")
-        .set(letterMasks, { overflow: "visible" }, "part+=0.05")
         .to(
           wordmarkRef.current,
           {
             scale: 1,
             duration: 0.85,
             ease: "power3.out",
+            force3D: true,
           },
           "part"
         )
         .to(
           leftEl,
           {
-            x: () => getLayoutOffsets().leftX,
+            x: () => cachedOffsets.leftX,
             duration: 1.2,
             ease: "power3.inOut",
+            force3D: true,
           },
           "part"
         )
         .to(
           rightEl,
           {
-            x: () => getLayoutOffsets().rightX,
+            x: () => cachedOffsets.rightX,
             duration: 1.2,
             ease: "power3.inOut",
+            force3D: true,
           },
           "part"
         )
@@ -418,17 +657,20 @@ export default function Hero() {
           letters,
           {
             y: (i) => {
-              const distFromGap = i <= 3 ? 3 - i : i - 4;
-              return -Math.max(2, 9 - distFromGap * 2.1);
+              const distFromGap =
+                i < LEFT_COUNT ? LEFT_COUNT - 1 - i : i - LEFT_COUNT;
+              return -Math.max(1.5, 8 - distFromGap * 0.8);
             },
             rotate: (i) => {
-              const distFromGap = i <= 3 ? 3 - i : i - 4;
-              const dir = i <= 3 ? -1 : 1;
-              return dir * Math.max(0.45, 2.1 - distFromGap * 0.45);
+              const distFromGap =
+                i < LEFT_COUNT ? LEFT_COUNT - 1 - i : i - LEFT_COUNT;
+              const dir = i < LEFT_COUNT ? -1 : 1;
+              return dir * Math.max(0.35, 2.1 - distFromGap * 0.22);
             },
             duration: 0.48,
-            stagger: { each: 0.03, from: "center" },
+            stagger: { each: 0.02, from: "center" },
             ease: "sine.out",
+            force3D: true,
           },
           "part+=0.14"
         )
@@ -438,8 +680,9 @@ export default function Hero() {
             y: 0,
             rotate: 0,
             duration: 0.72,
-            stagger: { each: 0.03, from: "center" },
+            stagger: { each: 0.02, from: "center" },
             ease: "sine.inOut",
+            force3D: true,
           },
           "part+=0.62"
         )
@@ -447,7 +690,7 @@ export default function Hero() {
         // 4. Silky avatar glide into the opening
         .addLabel("revealGirl", "part+=0.18")
         .to(
-          ".hero-girl",
+          girlEl,
           {
             opacity: 1,
             duration: 0.48,
@@ -456,45 +699,49 @@ export default function Hero() {
           "revealGirl"
         )
         .to(
-          ".hero-girl",
+          girlEl,
           {
             y: 0,
             duration: 1.32,
             ease: "power3.out",
+            force3D: true,
           },
           "revealGirl"
         )
         .to(
-          ".hero-girl",
+          girlEl,
           {
             rotate: 0,
             duration: 1.18,
             ease: "power2.out",
+            force3D: true,
           },
           "revealGirl"
         )
         .to(
-          ".hero-girl",
+          girlEl,
           {
             scale: 1.014,
             duration: 0.88,
             ease: "power2.out",
+            force3D: true,
           },
           "revealGirl"
         )
         .to(
-          ".hero-girl",
+          girlEl,
           {
             scale: 1,
             duration: 0.62,
             ease: "sine.inOut",
+            force3D: true,
           },
           "revealGirl+=0.88"
         )
 
         // 5. Bottom beam settle
         .to(
-          ".hero-bottom-glow",
+          bottomGlowEl,
           {
             opacity: 0.2,
             duration: 0.95,
@@ -505,33 +752,49 @@ export default function Hero() {
 
         // 6. Sparkle reveal
         .to(
-          ".hero-sparkle",
+          sparkleEl,
           {
             scale: 1,
             rotate: 0,
             opacity: 1,
             duration: 0.55,
             ease: "back.out(1.7)",
+            force3D: true,
           },
           "revealGirl+=0.82"
         );
 
-      // Re-sync centering on resize, container layout changes, and font load
-      handleResize = () => syncCentering(false);
-      window.addEventListener("resize", handleResize);
+      handleResize = scheduleSync;
+      window.addEventListener("resize", handleResize, { passive: true });
 
       if (typeof ResizeObserver !== "undefined") {
-        resizeObserver = new ResizeObserver(() => syncCentering(false));
+        resizeObserver = new ResizeObserver(scheduleSync);
         resizeObserver.observe(root);
+      }
+
+      if (typeof IntersectionObserver !== "undefined") {
+        intersectionObserver = new IntersectionObserver(
+          ([entry]) => {
+            isInView = Boolean(entry?.isIntersecting);
+            if (isInView) {
+              glowIdleTween?.resume();
+              sparkleIdleTween?.resume();
+            } else {
+              glowIdleTween?.pause();
+              sparkleIdleTween?.pause();
+            }
+          },
+          { threshold: 0.01 }
+        );
+        intersectionObserver.observe(root);
       }
 
       if (document.fonts?.ready) {
         document.fonts.ready.then(() => {
-          syncCentering(true);
+          if (isMounted) syncCentering(true);
         });
       }
 
-      // 3-layer depth parallax (foreground x-only so bottom-0 stays flush)
       if (canHover) {
         const glowX = gsap.quickTo(glowRef.current, "x", {
           duration: 1.2,
@@ -556,20 +819,36 @@ export default function Hero() {
             })
           : null;
 
-        handleMouseMove = (e) => {
-          if (!isReadyRef.current) return;
-          const rect = root.getBoundingClientRect();
-          const xNorm = (e.clientX - rect.left) / rect.width - 0.5;
-          const yNorm = (e.clientY - rect.top) / rect.height - 0.5;
+        let pendingClientX = 0;
+        let pendingClientY = 0;
 
-          glowX(xNorm * -34);
-          glowY(yNorm * -28);
-          wordX(xNorm * -7);
-          wordY(yNorm * -8);
-          girlX?.(xNorm * 6);
+        handleMouseMove = (e) => {
+          if (!isReadyRef.current || !isInView) return;
+          pendingClientX = e.clientX;
+          pendingClientY = e.clientY;
+          if (mouseRafId) return;
+
+          mouseRafId = requestAnimationFrame(() => {
+            mouseRafId = 0;
+            if (!isMounted || !isReadyRef.current || !isInView) return;
+            const rect = root.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const xNorm = (pendingClientX - rect.left) / rect.width - 0.5;
+            const yNorm = (pendingClientY - rect.top) / rect.height - 0.5;
+
+            glowX(xNorm * -34);
+            glowY(yNorm * -28);
+            wordX(xNorm * -7);
+            wordY(yNorm * -8);
+            girlX?.(xNorm * 6);
+          });
         };
 
         handleMouseLeave = () => {
+          if (mouseRafId) {
+            cancelAnimationFrame(mouseRafId);
+            mouseRafId = 0;
+          }
           glowX(0);
           glowY(0);
           wordX(0);
@@ -584,6 +863,8 @@ export default function Hero() {
 
     return () => {
       isMounted = false;
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      if (mouseRafId) cancelAnimationFrame(mouseRafId);
       const root = heroRef.current;
       if (handleMouseMove && root) {
         root.removeEventListener("mousemove", handleMouseMove);
@@ -597,27 +878,65 @@ export default function Hero() {
       if (resizeObserver) {
         resizeObserver.disconnect();
       }
+      if (intersectionObserver) {
+        intersectionObserver.disconnect();
+      }
       if (handleImgLoad) {
         root
           ?.querySelector(".hero-girl-img")
           ?.removeEventListener("load", handleImgLoad);
       }
-      if (root) {
-        gsap.killTweensOf(root.querySelectorAll(".letter-hit"));
+      if (letterHitsRef.current.length) {
+        gsap.killTweensOf(letterHitsRef.current);
       }
+      glowIdleTween?.kill();
+      sparkleIdleTween?.kill();
       ctx.revert();
     };
   }, []);
 
-  // State-driven letter physics: prevents neighbor fight on rapid mouse sweeps
   const updateLetterHover = (activeIndex) => {
+    if (hoveredIndexRef.current === activeIndex) return;
+    const prevIndex = hoveredIndexRef.current;
     hoveredIndexRef.current = activeIndex;
-    if (!isReadyRef.current || reducedMotionRef.current || !heroRef.current) {
+
+    if (!isReadyRef.current || reducedMotionRef.current) {
       return;
     }
 
-    const hits = heroRef.current.querySelectorAll(".letter-hit");
-    hits.forEach((el, i) => {
+    const hits = letterHitsRef.current;
+    if (!hits.length) return;
+
+    const getRestState = (i, targetIndex) => {
+      if (targetIndex === null) {
+        return { y: 0, scale: 1, rotate: 0 };
+      }
+      const dist = Math.abs(i - targetIndex);
+      const sameSide = (i < LEFT_COUNT) === (targetIndex < LEFT_COUNT);
+      if (dist === 0) {
+        return { y: -12, scale: 1.07, rotate: i < LEFT_COUNT ? -4 : 4 };
+      }
+      if (dist === 1 && sameSide) {
+        return { y: -4.5, scale: 1.02, rotate: (i - targetIndex) * 1.5 };
+      }
+      return { y: 0, scale: 1, rotate: 0 };
+    };
+
+    const candidateIndices = new Set();
+    const addNeighborhood = (idx) => {
+      if (idx === null) return;
+      for (let d = -1; d <= 1; d++) {
+        const k = idx + d;
+        if (k >= 0 && k < hits.length) candidateIndices.add(k);
+      }
+    };
+    addNeighborhood(prevIndex);
+    addNeighborhood(activeIndex);
+
+    candidateIndices.forEach((i) => {
+      const el = hits[i];
+      if (!el) return;
+
       if (activeIndex === null) {
         gsap.to(el, {
           y: 0,
@@ -628,32 +947,47 @@ export default function Hero() {
           duration: 0.68,
           ease: "elastic.out(1, 0.58)",
           overwrite: "auto",
+          force3D: true,
         });
         return;
       }
 
+      const next = getRestState(i, activeIndex);
+      const prev = getRestState(i, prevIndex);
+      if (
+        next.y === prev.y &&
+        next.scale === prev.scale &&
+        next.rotate === prev.rotate
+      ) {
+        return;
+      }
+
       const dist = Math.abs(i - activeIndex);
+      const sameSide = (i < LEFT_COUNT) === (activeIndex < LEFT_COUNT);
+
       if (dist === 0) {
         gsap.to(el, {
-          y: -14,
-          scale: 1.07,
+          y: next.y,
+          scale: next.scale,
           scaleX: 1,
           scaleY: 1,
-          rotate: i <= 3 ? -4 : 4,
+          rotate: next.rotate,
           duration: 0.42,
           ease: "back.out(2.2)",
           overwrite: "auto",
+          force3D: true,
         });
-      } else if (dist === 1) {
+      } else if (dist === 1 && sameSide) {
         gsap.to(el, {
-          y: -5,
-          scale: 1.02,
+          y: next.y,
+          scale: next.scale,
           scaleX: 1,
           scaleY: 1,
-          rotate: (i - activeIndex) * 1.5,
+          rotate: next.rotate,
           duration: 0.38,
           ease: "power2.out",
           overwrite: "auto",
+          force3D: true,
         });
       } else {
         gsap.to(el, {
@@ -665,6 +999,7 @@ export default function Hero() {
           duration: 0.55,
           ease: "power3.out",
           overwrite: "auto",
+          force3D: true,
         });
       }
     });
@@ -683,13 +1018,13 @@ export default function Hero() {
   };
 
   const handleLetterClick = (index) => {
-    if (!isReadyRef.current || reducedMotionRef.current || !heroRef.current) {
+    if (!isReadyRef.current || reducedMotionRef.current) {
       return;
     }
-    const target = heroRef.current.querySelectorAll(".letter-hit")[index];
+    const target = letterHitsRef.current[index];
     if (!target) return;
 
-    const restY = () => (hoveredIndexRef.current === index ? -14 : 0);
+    const restY = () => (hoveredIndexRef.current === index ? -12 : 0);
     const restScale = () => (hoveredIndexRef.current === index ? 1.07 : 1);
 
     gsap
@@ -700,6 +1035,7 @@ export default function Hero() {
         y: 4,
         duration: 0.1,
         ease: "power2.out",
+        force3D: true,
       })
       .to(target, {
         scaleX: 1,
@@ -708,6 +1044,7 @@ export default function Hero() {
         y: restY,
         duration: 0.58,
         ease: "elastic.out(1.05, 0.46)",
+        force3D: true,
       });
   };
 
@@ -715,14 +1052,14 @@ export default function Hero() {
     <span
       key={key}
       aria-hidden="true"
-      className="letter-mask inline-block overflow-hidden pt-[0.18em] -mt-[0.18em] pb-[0.24em] -mb-[0.24em] px-[0.08em] -mx-[0.08em]"
+      className="letter-mask inline-block overflow-hidden scale-x-[1.04] pt-[0.34em] -mt-[0.34em] pb-[0.34em] -mb-[0.34em] px-[0.22em] -mx-[0.22em]"
     >
       <span className="letter-inner inline-block opacity-0 will-change-transform">
         <span
           onPointerEnter={(e) => handleLetterEnter(globalIndex, e)}
           onPointerLeave={(e) => handleLetterLeave(globalIndex, e)}
           onClick={() => handleLetterClick(globalIndex)}
-          className="letter-hit inline-block cursor-pointer will-change-transform font-bagel font-black text-[#291C0E] text-[clamp(2.1rem,11.5vw,13rem)] leading-[0.95] [paint-order:stroke_fill] [-webkit-text-stroke:2px_currentColor] sm:[-webkit-text-stroke:3px_currentColor] lg:[-webkit-text-stroke:4px_currentColor] [text-shadow:0_6px_0_rgba(41,28,14,0.22),0_16px_32px_rgba(41,28,14,0.16)]"
+          className="letter-hit inline-block cursor-pointer font-bagel font-black text-[#291C0E] leading-[0.95] [paint-order:stroke_fill] [-webkit-text-stroke:2px_currentColor] lg:[-webkit-text-stroke:3px_currentColor] [text-shadow:0_5px_0_rgba(41,28,14,0.22),0_12px_24px_rgba(41,28,14,0.16)]"
         >
           {char}
         </span>
@@ -734,7 +1071,7 @@ export default function Hero() {
     <section
       ref={heroRef}
       id="home"
-      className="relative min-h-screen bg-[#F9DDB1] flex items-center justify-center px-4 sm:px-8 overflow-hidden"
+      className="relative min-h-[100dvh] lg:min-h-screen bg-[#F9DDB1] flex items-center justify-center px-1 sm:px-2 overflow-hidden"
     >
       {/* Subtle warm radial glow behind the wordmark */}
       <div
@@ -743,29 +1080,32 @@ export default function Hero() {
         className="reveal-glow opacity-0 pointer-events-none absolute w-[min(92vw,860px)] h-[min(92vw,860px)] rounded-full bg-[radial-gradient(circle,rgba(255,246,232,0.88)_0%,rgba(255,243,223,0.48)_42%,rgba(255,243,223,0)_72%)] will-change-transform"
       />
 
-      {/* Outer responsive offset wrapper so GSAP never overrides Tailwind translate-y */}
-      <div className="relative z-10 max-w-[90rem] w-full mx-auto -translate-y-24 sm:-translate-y-14 md:translate-y-0">
+      {/* Outer responsive offset wrapper */}
+      <div
+        ref={wordmarkWrapRef}
+        className="relative z-10 w-full mx-auto"
+      >
         <div
           ref={wordmarkRef}
           className="flex items-center justify-center will-change-transform"
         >
           <h1
-            aria-label="PORTFOLIO"
-            className="flex items-baseline justify-center gap-1 sm:gap-2.5 lg:gap-4 scale-y-[1.08] select-none"
+            aria-label="FULLSTACK DEVELOPER"
+            className="flex flex-col items-center gap-[0.16em] sm:flex-row sm:items-baseline sm:justify-center sm:gap-[0.35em] text-[clamp(2rem,11.5vw,4.2rem)] sm:text-[clamp(1.05rem,5.4vw,4.2rem)] lg:text-[clamp(1.05rem,6.25vw,10.2rem)] leading-[0.95] scale-y-[1.45] sm:scale-y-[1.86] select-none whitespace-nowrap"
           >
-            <span className="wordmark-left flex items-baseline gap-1 sm:gap-2.5 lg:gap-4 will-change-transform">
+            <span className="wordmark-left flex items-baseline gap-[0.105em] will-change-transform">
               {LEFT_LETTERS.map((char, i) => renderLetter(char, `l-${i}`, i))}
             </span>
-            <span className="wordmark-right flex items-baseline gap-1 sm:gap-2.5 lg:gap-4 will-change-transform">
+            <span className="wordmark-right flex items-baseline gap-[0.105em] will-change-transform">
               {RIGHT_LETTERS.map((char, i) =>
-                renderLetter(char, `r-${i}`, i + LEFT_LETTERS.length)
+                renderLetter(char, `r-${i}`, i + LEFT_COUNT)
               )}
             </span>
           </h1>
         </div>
       </div>
 
-      {/* Animated girl rising from bottom centered between PORT | FOLIO */}
+      {/* Animated girl rising from bottom */}
       <AnimatedGirl />
     </section>
   );

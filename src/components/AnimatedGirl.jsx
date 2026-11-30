@@ -11,16 +11,17 @@ export default function AnimatedGirl() {
 
       <div className="hero-girl opacity-0 relative flex flex-col items-center will-change-transform">
         <div className="hero-girl-float relative flex flex-col items-center will-change-transform">
-          <div className="hero-girl-center relative flex flex-col items-center will-change-transform">
+          <div className="hero-girl-center relative flex flex-col items-center">
             {/* Sparkle PNG */}
             <div
               aria-hidden="true"
-              className="hero-sparkle-cluster pointer-events-none absolute top-[-4%] right-[7%] sm:top-[-3%] sm:right-[9%] z-20 w-10 h-10 sm:w-14 sm:h-14 lg:w-16 lg:h-16 will-change-transform"
+              className="hero-sparkle-cluster pointer-events-none absolute top-[2%] right-[6%] sm:top-[-3%] sm:right-[9%] z-20 w-10 h-10 sm:w-14 sm:h-14 lg:w-16 lg:h-16"
             >
               <img
                 src={portfolioData.sparkleImage || "/sparkle.png"}
                 alt=""
                 draggable={false}
+                decoding="async"
                 className="hero-sparkle opacity-0 w-full h-full object-contain select-none will-change-transform"
               />
             </div>
@@ -30,7 +31,8 @@ export default function AnimatedGirl() {
               src={portfolioData.avatarImage}
               alt={`${portfolioData.name} avatar`}
               draggable={false}
-              className="hero-girl-img relative z-10 h-[56dvh] sm:h-[74dvh] lg:h-[min(82dvh,700px)] w-auto max-w-[88vw] object-contain object-bottom select-none drop-shadow-[0_14px_22px_rgba(41,28,14,0.16)]"
+              decoding="async"
+              className="hero-girl-img relative z-10 h-[56dvh] sm:h-[72dvh] lg:h-[min(82dvh,700px)] w-auto max-w-[82vw] sm:max-w-[72vw] lg:max-w-[88vw] object-contain object-bottom select-none drop-shadow-[0_14px_22px_rgba(41,28,14,0.16)] will-change-transform [backface-visibility:hidden]"
             />
           </div>
         </div>
