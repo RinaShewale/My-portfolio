@@ -4,6 +4,8 @@ import {
   AnimatePresence,
   animate,
   useMotionValue,
+  useTransform,
+  useMotionTemplate,
   useReducedMotion,
   useScroll,
   useMotionValueEvent,
@@ -11,18 +13,19 @@ import {
 
 /* ----------------------- EDIT THESE ----------------------- */
 const PROFILE = {
-  name: "Your Name",
-  role: "Frontend Developer",
-  status: "Open to work",
+  name: "Rina Satish Shewale",
+  role: "Full Stack Developer",
+  status: "Open to Work",
   badgeId: "ID #001",
-  resume: "/resume.pdf",
 };
 
 const MENU_ITEMS = [
   { label: "Home", href: "#home" },
-  { label: "About", href: "#about" },
+  { label: "About Me", href: "#about" },
+  { label: "Skills", href: "#skills" },
   { label: "Projects", href: "#projects" },
-  { label: "Contact", href: "#contact" },
+  { label: "Achievements", href: "#achievements" },
+  { label: "Contact Me", href: "#contact" },
 ];
 /* ---------------------------------------------------------- */
 
@@ -30,7 +33,8 @@ const ESPRESSO = "#291C0E";
 const WARM_BROWN = "#6E473B";
 const TAUPE = "#A78D78";
 const GREIGE = "#BEB5A9";
-const PAPER = "#F6F2EC";
+const LIGHT_BEIGE = "#E1D4C2";
+const CARD_BG = "#F3ECE2";
 
 const Sparkle = ({ className = "" }) => (
   <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
@@ -40,12 +44,12 @@ const Sparkle = ({ className = "" }) => (
 
 const listVariants = {
   initial: {},
-  animate: { transition: { delayChildren: 0.45, staggerChildren: 0.06 } },
+  animate: { transition: { delayChildren: 0.35, staggerChildren: 0.05 } },
   exit: {},
 };
 
 const rowVariants = {
-  initial: { opacity: 0, x: -12 },
+  initial: { opacity: 0, x: -14 },
   animate: { opacity: 1, x: 0, transition: { type: "spring", stiffness: 320, damping: 22 } },
   exit: { opacity: 0 },
 };
@@ -54,20 +58,31 @@ const BARCODE_WIDTHS = [2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 1, 3, 2, 1, 2, 2, 1, 3, 1,
 
 const BadgeMenu = ({ onClose }) => {
   const reduce = useReducedMotion();
-  const rotate = useMotionValue(reduce ? 0 : 12);
-  const controls = useRef(null);
+
+  // Only moves when pulled or dragged
+  const rotate = useMotionValue(0);
+  const cardTilt = useMotionValue(0);
+  const pullY = useMotionValue(0);
+  const isGrabbed = useMotionValue(0);
+
+  const controls = useRef({ main: null, tilt: null, pull: null });
   const [hovered, setHovered] = useState(null);
+  const [grabbing, setGrabbing] = useState(false);
+
+  // 3D perspective twist & dynamic shadow while being dragged
+  const rotateY = useTransform(rotate, [-32, 0, 32], [11, 0, -11]);
+  const shadowX = useTransform(rotate, [-32, 0, 32], [-10, 6, 18]);
+  const liftScale = useTransform(isGrabbed, [0, 1], [1, 1.022]);
+  const cardShadow = useMotionTemplate`${shadowX}px 7px 0px ${ESPRESSO}, 0px 22px 34px -8px rgba(25, 16, 8, 0.38)`;
 
   useEffect(() => {
-    if (reduce) return;
-    controls.current = animate(rotate, 0, {
-      type: "spring",
-      stiffness: 42,
-      damping: 3.4,
-      delay: 0.18,
-    });
-    return () => controls.current?.stop();
-  }, [reduce, rotate]);
+    const activeControls = controls.current;
+    return () => {
+      activeControls.main?.stop();
+      activeControls.tilt?.stop();
+      activeControls.pull?.stop();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -80,11 +95,31 @@ const BadgeMenu = ({ onClose }) => {
     };
   }, [onClose]);
 
-  const clamp = (v, lim) => Math.max(-lim, Math.min(lim, v));
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  const handleNavClick = (e, href) => {
+    e.preventDefault();
+    document.body.style.overflow = "";
+    onClose();
+
+    const target = document.querySelector(href);
+    if (target) {
+      requestAnimationFrame(() => {
+        target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      });
+    }
+    window.history.pushState(null, "", href);
+  };
 
   return (
-    <div className="fixed inset-0 z-[200]" role="dialog" aria-modal="true" aria-label="Menu">
-      {/* Backdrop */}
+    <div
+      className="fixed inset-0 z-[200]"
+      style={{ perspective: "1000px" }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Menu"
+    >
+      {/* Backdrop (click outside card to close) */}
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -96,37 +131,82 @@ const BadgeMenu = ({ onClose }) => {
 
       {/* Drop-in wrapper */}
       <motion.div
-        initial={{ y: reduce ? 0 : -520, opacity: reduce ? 0 : 1 }}
+        initial={{ y: reduce ? 0 : -620, opacity: reduce ? 0 : 1 }}
         animate={{ y: 0, opacity: 1 }}
-        exit={{ y: reduce ? 0 : -520, opacity: 0, transition: { duration: 0.4, ease: [0.5, 0, 0.75, 0] } }}
-        transition={{ type: "spring", stiffness: 75, damping: 13 }}
-        className="absolute top-0 inset-x-0 mx-auto md:inset-x-auto md:right-20 w-[284px]"
+        exit={{
+          y: reduce ? 0 : -620,
+          opacity: 0,
+          transition: { duration: 0.38, ease: [0.5, 0, 0.75, 0] },
+        }}
+        transition={{
+          type: "spring",
+          stiffness: 110,
+          damping: 15,
+          mass: 1,
+        }}
+        className="absolute top-0 inset-x-0 mx-auto md:inset-x-auto md:right-20 w-[292px]"
       >
-        {/* Rotating pendulum wrapper: pt-[145px] prevents margin collapse so SVG & card stay aligned */}
-        <motion.div style={{ rotate, originX: 0.5, originY: 0 }} className="relative w-full pt-[145px]">
+        {/* Rotating & pullable pendulum wrapper */}
+        <motion.div
+          style={{ y: pullY, rotate, rotateY, originX: 0.5, originY: 0, transformStyle: "preserve-3d" }}
+          className="relative w-full pt-[125px]"
+        >
           {/* ID Card */}
           <motion.div
-            onPanStart={() => controls.current?.stop()}
-            onPan={(_, info) => rotate.set(clamp(-info.offset.x / 5, 32))}
+            onPanStart={() => {
+              controls.current.main?.stop();
+              controls.current.tilt?.stop();
+              controls.current.pull?.stop();
+              setGrabbing(true);
+              if (!reduce) animate(isGrabbed, 1, { duration: 0.12 });
+            }}
+            onPan={(_, info) => {
+              if (reduce) return;
+              rotate.set(clamp(-info.offset.x / 4.8, -32, 32));
+              cardTilt.set(clamp(info.velocity.x / 110, -9, 9));
+              pullY.set(clamp(info.offset.y * 0.16, -6, 20));
+            }}
             onPanEnd={(_, info) => {
-              controls.current = animate(rotate, 0, {
+              setGrabbing(false);
+              if (!reduce) animate(isGrabbed, 0, { type: "spring", stiffness: 300, damping: 20 });
+
+              const flingVel = clamp(-info.velocity.x / 4.8, -220, 220);
+
+              controls.current.main = animate(rotate, 0, {
                 type: "spring",
-                stiffness: 50,
-                damping: 4.2,
-                velocity: -info.velocity.x / 5,
+                stiffness: 46,
+                damping: 3.5,
+                velocity: flingVel,
+              });
+              controls.current.tilt = animate(cardTilt, 0, {
+                type: "spring",
+                stiffness: 75,
+                damping: 4.5,
+                velocity: -flingVel * 0.45,
+              });
+              controls.current.pull = animate(pullY, 0, {
+                type: "spring",
+                stiffness: 260,
+                damping: 14,
               });
             }}
-            className="relative rounded-[24px] overflow-hidden touch-none select-none cursor-grab active:cursor-grabbing"
+            className={`relative rounded-[24px] overflow-hidden touch-none select-none ${
+              grabbing ? "cursor-grabbing" : "cursor-grab"
+            }`}
             style={{
-              backgroundColor: PAPER,
+              rotate: cardTilt,
+              scale: liftScale,
+              originX: 0.5,
+              originY: "20px",
+              backgroundColor: CARD_BG,
               border: `3px solid ${ESPRESSO}`,
-              boxShadow: `6px 7px 0 ${ESPRESSO}`,
+              boxShadow: cardShadow,
               color: ESPRESSO,
             }}
           >
             {/* Header band with slot punch */}
             <div
-              className="relative px-5 pt-9 pb-3.5"
+              className="relative px-5 pt-8 pb-3"
               style={{
                 backgroundColor: ESPRESSO,
                 borderBottom: `2px solid ${WARM_BROWN}`,
@@ -135,49 +215,32 @@ const BadgeMenu = ({ onClose }) => {
               {/* Punched badge slot */}
               <div
                 aria-hidden="true"
-                className="absolute top-3 left-1/2 -translate-x-1/2 w-12 h-2.5 rounded-full"
+                className="absolute top-2.5 left-1/2 -translate-x-1/2 w-12 h-2.5 rounded-full"
                 style={{
                   backgroundColor: "#140D06",
                   boxShadow: `inset 0 1px 2px rgba(0,0,0,0.85), 0 1px 0 ${TAUPE}33`,
                 }}
               />
 
-              {/* Close button */}
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close menu"
-                onPointerDownCapture={(e) => e.stopPropagation()}
-                className="absolute top-2.5 right-3 w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: `${WARM_BROWN}66`,
-                  color: PAPER,
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
-
-              <div className="flex items-center justify-between">
-                <span className="font-bagel text-xl tracking-tight" style={{ color: PAPER }}>
-                  PORTFOLiO
+              <div className="flex items-center justify-between pt-0.5">
+                <span className="font-bagel text-lg tracking-wider" style={{ color: CARD_BG }}>
+                  MENU
                 </span>
-                <Sparkle className="w-4 h-4" style={{ color: GREIGE }} />
+                <Sparkle className="w-4 h-4" style={{ color: LIGHT_BEIGE }} />
               </div>
             </div>
 
             {/* Identity */}
             <div className="px-5 pt-3.5 pb-1">
-              <p className="font-bagel text-2xl leading-tight">{PROFILE.name}</p>
+              <h2 className="font-bagel text-[21px] leading-snug">{PROFILE.name}</h2>
               <p className="text-xs font-medium mt-0.5 tracking-wide" style={{ color: WARM_BROWN }}>
                 {PROFILE.role}
               </p>
               <span
                 className="inline-flex items-center gap-2 mt-2.5 rounded-full px-3 py-1 text-xs font-semibold border"
                 style={{
-                  backgroundColor: `${GREIGE}55`,
-                  borderColor: `${TAUPE}66`,
+                  backgroundColor: LIGHT_BEIGE,
+                  borderColor: `${TAUPE}80`,
                   color: ESPRESSO,
                 }}
               >
@@ -208,13 +271,13 @@ const BadgeMenu = ({ onClose }) => {
                 >
                   <a
                     href={item.href}
-                    onClick={onClose}
+                    onClick={(e) => handleNavClick(e, item.href)}
                     onFocus={() => setHovered(i)}
                     onBlur={() => setHovered(null)}
                     className="flex items-center justify-between py-2 outline-none focus-visible:underline"
                   >
                     <motion.span
-                      className="font-bagel text-lg"
+                      className="font-bagel text-[17px] leading-snug"
                       animate={{ x: hovered === i ? 8 : 0 }}
                       transition={{ type: "spring", stiffness: 400, damping: 14 }}
                     >
@@ -234,23 +297,10 @@ const BadgeMenu = ({ onClose }) => {
               ))}
             </motion.ul>
 
-            {/* Resume CTA + Barcode */}
-            <div className="px-5 pt-2.5 pb-4">
-              <motion.a
-                href={PROFILE.resume}
-                download
-                onPointerDownCapture={(e) => e.stopPropagation()}
-                whileHover={{ scale: 1.03, y: -1, backgroundColor: WARM_BROWN }}
-                whileTap={{ scale: 0.96 }}
-                transition={{ type: "spring", stiffness: 400, damping: 14 }}
-                className="block text-center rounded-full py-2.5 font-bagel text-sm tracking-wide"
-                style={{ backgroundColor: ESPRESSO, color: PAPER }}
-              >
-                Download résumé
-              </motion.a>
-
+            {/* ID number + decorative barcode */}
+            <div className="px-5 pt-2 pb-4">
               <div
-                className="mt-3.5 pt-2.5 border-t border-dashed flex items-center justify-between gap-3"
+                className="pt-3 border-t-2 border-dashed flex items-center justify-between gap-3"
                 style={{ borderColor: `${TAUPE}66` }}
               >
                 <span
@@ -262,10 +312,9 @@ const BadgeMenu = ({ onClose }) => {
                 <svg className="h-5 w-full opacity-85" viewBox="0 0 110 20" preserveAspectRatio="none" aria-hidden="true">
                   {BARCODE_WIDTHS.reduce(
                     (acc, w, idx) => {
-                      const el = (
+                      acc.els.push(
                         <rect key={idx} x={acc.x} y="0" width={w * 1.4} height="20" fill={ESPRESSO} />
                       );
-                      acc.els.push(el);
                       acc.x += w * 1.4 + (idx % 2 === 0 ? 1.8 : 2.8);
                       return acc;
                     },
@@ -276,30 +325,30 @@ const BadgeMenu = ({ onClose }) => {
             </div>
           </motion.div>
 
-          {/* Lanyard straps + clasp (snaps right into the card's top slot) */}
+          {/* Lanyard straps + clasp (snaps cleanly into the card's top slot) */}
           <svg
             className="absolute top-0 left-0 w-full pointer-events-none"
-            height="175"
-            viewBox="0 0 284 175"
+            height="160"
+            viewBox="0 0 292 160"
             style={{ overflow: "visible" }}
             aria-hidden="true"
           >
             {/* Back strap: Warm Brown */}
-            <path d="M242 -260 L142 130" stroke={WARM_BROWN} strokeWidth="16" fill="none" />
-            <path d="M242 -260 L142 130" stroke={GREIGE} strokeOpacity="0.4" strokeWidth="1.5" strokeDasharray="5 7" fill="none" />
+            <path d="M248 -280 L146 110" stroke={WARM_BROWN} strokeWidth="16" fill="none" />
+            <path d="M248 -280 L146 110" stroke={LIGHT_BEIGE} strokeOpacity="0.4" strokeWidth="1.5" strokeDasharray="5 7" fill="none" />
 
             {/* Front strap: Dark Espresso */}
-            <path d="M42 -260 L142 130" stroke={ESPRESSO} strokeWidth="16" fill="none" />
-            <path d="M42 -260 L142 130" stroke={TAUPE} strokeOpacity="0.55" strokeWidth="1.5" strokeDasharray="5 7" fill="none" />
+            <path d="M44 -280 L146 110" stroke={ESPRESSO} strokeWidth="16" fill="none" />
+            <path d="M44 -280 L146 110" stroke={TAUPE} strokeOpacity="0.55" strokeWidth="1.5" strokeDasharray="5 7" fill="none" />
 
             {/* Fabric loop crimp + warm greige metal swivel ring */}
-            <rect x="131" y="120" width="22" height="12" rx="3" fill={GREIGE} stroke={ESPRESSO} strokeWidth="2.2" />
-            <circle cx="142" cy="138" r="6" fill="none" stroke={TAUPE} strokeWidth="3.5" />
-            <circle cx="142" cy="138" r="6" fill="none" stroke={ESPRESSO} strokeWidth="1.5" />
+            <rect x="135" y="100" width="22" height="12" rx="3" fill={GREIGE} stroke={ESPRESSO} strokeWidth="2.2" />
+            <circle cx="146" cy="118" r="6" fill="none" stroke={TAUPE} strokeWidth="3.5" />
+            <circle cx="146" cy="118" r="6" fill="none" stroke={ESPRESSO} strokeWidth="1.5" />
 
             {/* Metal clasp hooking into the punched slot */}
-            <rect x="134" y="142" width="16" height="22" rx="4" fill="#D5CEC6" stroke={ESPRESSO} strokeWidth="2.2" />
-            <rect x="138.5" y="150" width="7" height="10" rx="3.5" fill={ESPRESSO} />
+            <rect x="138" y="122" width="16" height="22" rx="4" fill={LIGHT_BEIGE} stroke={ESPRESSO} strokeWidth="2.2" />
+            <rect x="142.5" y="130" width="7" height="10" rx="3.5" fill={ESPRESSO} />
           </svg>
         </motion.div>
       </motion.div>
@@ -346,26 +395,42 @@ const Navbar = () => {
             animate={{ y: 0, opacity: 1 }}
             transition={{ duration: 1, ease: [0.16, 1, 0.3, 1], delay: 0.1 }}
           >
-            <motion.button
-              type="button"
-              onClick={() => setIsMenuOpen(true)}
+            {/* Simple, elegant two-line menu icon (no button element) */}
+            <motion.div
+              role="button"
+              tabIndex={0}
               aria-label="Open menu"
+              onClick={() => setIsMenuOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setIsMenuOpen(true);
+                }
+              }}
               initial="rest"
               whileHover="hover"
-              whileTap={{ scale: 0.85 }}
-              className="flex items-center gap-1.5 cursor-pointer h-8"
+              whileTap={{ scale: 0.9 }}
+              className="flex flex-col items-end justify-center gap-[7px] w-7 h-7 cursor-pointer select-none outline-none focus-visible:opacity-60"
             >
-              <motion.div
-                className="w-[1.5px] bg-[#291C0E] rounded-full"
-                variants={{ rest: { height: 20 }, hover: { height: 28 } }}
-                transition={{ type: "spring", stiffness: 300, damping: 14 }}
+              <motion.span
+                aria-hidden="true"
+                className="h-[2px] rounded-full bg-[#291C0E]"
+                variants={{
+                  rest: { width: 28 },
+                  hover: { width: 18 },
+                }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
               />
-              <motion.div
-                className="w-[1.5px] bg-[#291C0E] rounded-full"
-                variants={{ rest: { height: 28 }, hover: { height: 20 } }}
-                transition={{ type: "spring", stiffness: 300, damping: 14 }}
+              <motion.span
+                aria-hidden="true"
+                className="h-[2px] rounded-full bg-[#291C0E]"
+                variants={{
+                  rest: { width: 18 },
+                  hover: { width: 28 },
+                }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
               />
-            </motion.button>
+            </motion.div>
           </motion.div>
         </div>
       </motion.nav>
