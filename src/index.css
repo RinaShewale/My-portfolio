@@ -1,0 +1,20 @@
+@import url("https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Fredoka:wght@500;600;700&display=swap");
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    background-color: #F9DDB1;
+    color: #291C0E;
+    overflow-x: hidden;
+  }
+}
+
+.font-bagel {
+  font-family: "Bagel Fat One", system-ui, sans-serif;
+  
+}
+
+.font-fredoka {
+  font-family: "Fredoka", sans-serif;
+}

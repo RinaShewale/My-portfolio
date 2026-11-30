@@ -1,0 +1,16 @@
+import React from 'react'
+import Hero from '../components/Hero'
+import Navbar from '../components/Navbar'
+
+function HomePage() {
+  return (
+   <>
+      <main className="min-h-screen bg-[#F9DDB1] text-[#291C0E] font-zilla selection:bg-[#6E473B] selection:text-[#F3ECE2]">
+        <Navbar />
+         <Hero />
+       </main>
+   </>
+  )
+}
+
+export default HomePage
