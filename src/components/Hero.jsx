@@ -132,7 +132,9 @@ export default function Hero() {
     ).matches;
 
     let handleMouseMove;
-    let handleMouseLeave;
+    let handleDocMouseLeave;
+    let handleWindowBlur;
+    let handlePointerDownOutside;
     let handleResize;
     let handleImgLoad;
     let resizeObserver;
@@ -141,6 +143,7 @@ export default function Hero() {
     let mouseRafId = 0;
     let glowIdleTween;
     let sparkleIdleTween;
+    let resetParallax;
     let isMounted = true;
     let isInView = true;
     let girlMetrics = DEFAULT_GIRL_METRICS;
@@ -241,27 +244,20 @@ export default function Hero() {
         }
 
         // Tablet (640px - 1023px) & Desktop (>= 1024px): side-by-side around the girl
-        const leftRect = leftEl.getBoundingClientRect();
-        const rightRect = rightEl.getBoundingClientRect();
+        // Use offsetWidth so hovered letter transforms never distort layout calculation
         const heroCenter = heroRect.left + heroRect.width / 2;
+        const leftWidth =
+          leftEl.offsetWidth || leftEl.getBoundingClientRect().width / wmScale;
+        const rightWidth =
+          rightEl.offsetWidth ||
+          rightEl.getBoundingClientRect().width / wmScale;
+        const h1Width = h1El?.offsetWidth || leftWidth + rightWidth;
+        const gapWidth = Math.max(0, h1Width - leftWidth - rightWidth);
 
-        const currentWordX =
-          Number(gsap.getProperty(wordmarkRef.current, "x")) || 0;
-        const currentLeftX = Number(gsap.getProperty(leftEl, "x")) || 0;
-        const currentRightX = Number(gsap.getProperty(rightEl, "x")) || 0;
-
-        // Scale- & parallax-invariant base edge positions relative to heroCenter
         const baseLeftRight =
-          heroCenter +
-          (leftRect.right - heroCenter - currentWordX) / wmScale -
-          currentLeftX;
+          heroCenter + (leftWidth - rightWidth - gapWidth) / 2;
         const baseRightLeft =
-          heroCenter +
-          (rightRect.left - heroCenter - currentWordX) / wmScale -
-          currentRightX;
-
-        const leftWidth = leftRect.width / wmScale;
-        const rightWidth = rightRect.width / wmScale;
+          heroCenter + (leftWidth - rightWidth + gapWidth) / 2;
 
         const clearance = Math.max(8, Math.min(22, heroRect.width * 0.012));
         const maxExtentRatio = Math.max(
@@ -782,6 +778,7 @@ export default function Hero() {
             } else {
               glowIdleTween?.pause();
               sparkleIdleTween?.pause();
+              resetParallax?.();
             }
           },
           { threshold: 0.01 }
@@ -795,32 +792,46 @@ export default function Hero() {
         });
       }
 
+      handlePointerDownOutside = (e) => {
+        if (h1El && !h1El.contains(e.target)) {
+          updateLetterHover(null);
+        }
+      };
+      window.addEventListener("pointerdown", handlePointerDownOutside, {
+        passive: true,
+      });
+
       if (canHover) {
         const glowX = gsap.quickTo(glowRef.current, "x", {
           duration: 1.2,
           ease: "power3.out",
+          force3D: true,
         });
         const glowY = gsap.quickTo(glowRef.current, "y", {
           duration: 1.2,
           ease: "power3.out",
-        });
-        const wordX = gsap.quickTo(wordmarkRef.current, "x", {
-          duration: 0.95,
-          ease: "power3.out",
-        });
-        const wordY = gsap.quickTo(wordmarkRef.current, "y", {
-          duration: 0.95,
-          ease: "power3.out",
+          force3D: true,
         });
         const girlX = girlFloatEl
           ? gsap.quickTo(girlFloatEl, "x", {
               duration: 0.9,
               ease: "power3.out",
+              force3D: true,
             })
           : null;
 
         let pendingClientX = 0;
         let pendingClientY = 0;
+
+        resetParallax = () => {
+          if (mouseRafId) {
+            cancelAnimationFrame(mouseRafId);
+            mouseRafId = 0;
+          }
+          glowX(0);
+          glowY(0);
+          girlX?.(0);
+        };
 
         handleMouseMove = (e) => {
           if (!isReadyRef.current || !isInView) return;
@@ -833,31 +844,38 @@ export default function Hero() {
             if (!isMounted || !isReadyRef.current || !isInView) return;
             const rect = root.getBoundingClientRect();
             if (!rect.width || !rect.height) return;
-            const xNorm = (pendingClientX - rect.left) / rect.width - 0.5;
-            const yNorm = (pendingClientY - rect.top) / rect.height - 0.5;
+            const xNorm = Math.max(
+              -0.5,
+              Math.min(0.5, (pendingClientX - rect.left) / rect.width - 0.5)
+            );
+            const yNorm = Math.max(
+              -0.5,
+              Math.min(0.5, (pendingClientY - rect.top) / rect.height - 0.5)
+            );
 
             glowX(xNorm * -34);
             glowY(yNorm * -28);
-            wordX(xNorm * -7);
-            wordY(yNorm * -8);
             girlX?.(xNorm * 6);
           });
         };
 
-        handleMouseLeave = () => {
-          if (mouseRafId) {
-            cancelAnimationFrame(mouseRafId);
-            mouseRafId = 0;
-          }
-          glowX(0);
-          glowY(0);
-          wordX(0);
-          wordY(0);
-          girlX?.(0);
+        handleDocMouseLeave = () => {
+          resetParallax?.();
+          updateLetterHover(null);
         };
 
-        root.addEventListener("mousemove", handleMouseMove, { passive: true });
-        root.addEventListener("mouseleave", handleMouseLeave);
+        handleWindowBlur = () => {
+          resetParallax?.();
+          updateLetterHover(null);
+        };
+
+        // Listen on window so moving onto/clicking Navbar doesn't cause mouseleave snaps
+        window.addEventListener("mousemove", handleMouseMove, { passive: true });
+        document.documentElement.addEventListener(
+          "mouseleave",
+          handleDocMouseLeave
+        );
+        window.addEventListener("blur", handleWindowBlur);
       }
     }, heroRef);
 
@@ -866,11 +884,20 @@ export default function Hero() {
       if (resizeRafId) cancelAnimationFrame(resizeRafId);
       if (mouseRafId) cancelAnimationFrame(mouseRafId);
       const root = heroRef.current;
-      if (handleMouseMove && root) {
-        root.removeEventListener("mousemove", handleMouseMove);
+      if (handleMouseMove) {
+        window.removeEventListener("mousemove", handleMouseMove);
       }
-      if (handleMouseLeave && root) {
-        root.removeEventListener("mouseleave", handleMouseLeave);
+      if (handleDocMouseLeave) {
+        document.documentElement.removeEventListener(
+          "mouseleave",
+          handleDocMouseLeave
+        );
+      }
+      if (handleWindowBlur) {
+        window.removeEventListener("blur", handleWindowBlur);
+      }
+      if (handlePointerDownOutside) {
+        window.removeEventListener("pointerdown", handlePointerDownOutside);
       }
       if (handleResize) {
         window.removeEventListener("resize", handleResize);
@@ -944,8 +971,8 @@ export default function Hero() {
           scaleX: 1,
           scaleY: 1,
           rotate: 0,
-          duration: 0.68,
-          ease: "elastic.out(1, 0.58)",
+          duration: 0.45,
+          ease: "power3.out",
           overwrite: "auto",
           force3D: true,
         });
@@ -972,8 +999,8 @@ export default function Hero() {
           scaleX: 1,
           scaleY: 1,
           rotate: next.rotate,
-          duration: 0.42,
-          ease: "back.out(2.2)",
+          duration: 0.36,
+          ease: "back.out(1.5)",
           overwrite: "auto",
           force3D: true,
         });
@@ -984,7 +1011,7 @@ export default function Hero() {
           scaleX: 1,
           scaleY: 1,
           rotate: next.rotate,
-          duration: 0.38,
+          duration: 0.36,
           ease: "power2.out",
           overwrite: "auto",
           force3D: true,
@@ -996,7 +1023,7 @@ export default function Hero() {
           scaleX: 1,
           scaleY: 1,
           rotate: 0,
-          duration: 0.55,
+          duration: 0.45,
           ease: "power3.out",
           overwrite: "auto",
           force3D: true,
@@ -1052,16 +1079,19 @@ export default function Hero() {
     <span
       key={key}
       aria-hidden="true"
-      className="letter-mask inline-block overflow-hidden scale-x-[1.04] pt-[0.34em] -mt-[0.34em] pb-[0.34em] -mb-[0.34em] px-[0.22em] -mx-[0.22em]"
+      className="letter-mask pointer-events-none inline-block overflow-hidden scale-x-[1.04] pt-[0.34em] -mt-[0.34em] pb-[0.34em] -mb-[0.34em] px-[0.22em] -mx-[0.22em]"
     >
-      <span className="letter-inner inline-block opacity-0 will-change-transform">
+      <span className="letter-inner pointer-events-none inline-block opacity-0 will-change-transform">
         <span
           onPointerEnter={(e) => handleLetterEnter(globalIndex, e)}
           onPointerLeave={(e) => handleLetterLeave(globalIndex, e)}
+          onPointerCancel={(e) => handleLetterLeave(globalIndex, e)}
           onClick={() => handleLetterClick(globalIndex)}
-          className="letter-hit inline-block cursor-pointer font-bagel font-black text-[#291C0E] leading-[0.95] [paint-order:stroke_fill] [-webkit-text-stroke:2px_currentColor] lg:[-webkit-text-stroke:3px_currentColor] [text-shadow:0_5px_0_rgba(41,28,14,0.22),0_12px_24px_rgba(41,28,14,0.16)]"
+          className="letter-hitbox pointer-events-auto inline-block cursor-pointer"
         >
-          {char}
+          <span className="letter-hit pointer-events-none inline-block font-bagel font-black text-[#291C0E] leading-[0.95] [paint-order:stroke_fill] [-webkit-text-stroke:2px_currentColor] lg:[-webkit-text-stroke:3px_currentColor] [text-shadow:0_5px_0_rgba(41,28,14,0.22),0_12px_24px_rgba(41,28,14,0.16)]">
+            {char}
+          </span>
         </span>
       </span>
     </span>
@@ -1091,6 +1121,7 @@ export default function Hero() {
         >
           <h1
             aria-label="FULLSTACK DEVELOPER"
+            onPointerLeave={() => updateLetterHover(null)}
             className="flex flex-col items-center gap-[0.16em] sm:flex-row sm:items-baseline sm:justify-center sm:gap-[0.35em] text-[clamp(2rem,11.5vw,4.2rem)] sm:text-[clamp(1.05rem,5.4vw,4.2rem)] lg:text-[clamp(1.05rem,6.25vw,10.2rem)] leading-[0.95] scale-y-[1.45] sm:scale-y-[1.86] select-none whitespace-nowrap"
           >
             <span className="wordmark-left flex items-baseline gap-[0.105em] will-change-transform">
