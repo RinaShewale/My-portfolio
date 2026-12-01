@@ -1,6 +1,9 @@
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import AnimatedGirl from "./AnimatedGirl";
+
+gsap.registerPlugin(ScrollTrigger);
 
 const LEFT_LETTERS = "FULLSTACK".split("");
 const RIGHT_LETTERS = "DEVELOPER".split("");
@@ -171,6 +174,7 @@ export default function Hero() {
       const girlImg = root.querySelector(".hero-girl-img");
       const bottomGlowEl = root.querySelector(".hero-bottom-glow");
       const sparkleEl = root.querySelector(".hero-sparkle");
+      const sparkleClusterEl = root.querySelector(".hero-sparkle-cluster");
 
       let lastRootW = root.clientWidth;
       let lastRootH = root.clientHeight;
@@ -420,6 +424,7 @@ export default function Hero() {
             if (!isMounted) return;
             girlMetrics = measureGirlVisualMetrics(girlImg);
             syncCentering(true);
+            ScrollTrigger.refresh();
           };
           girlImg.addEventListener("load", handleImgLoad, { once: true });
         }
@@ -760,6 +765,85 @@ export default function Hero() {
           "revealGirl+=0.82"
         );
 
+      // Scroll-scrubbed forward & backward depth transition (non-conflicting properties)
+      const heroScrollTrigger = {
+        trigger: root,
+        start: "top top",
+        end: "bottom top",
+        scrub: 0.85,
+        invalidateOnRefresh: true,
+      };
+
+      if (wordmarkRef.current) {
+        gsap.fromTo(
+          wordmarkRef.current,
+          { y: 0, opacity: 1 },
+          {
+            y: -90,
+            opacity: 0.15,
+            ease: "none",
+            force3D: true,
+            scrollTrigger: heroScrollTrigger,
+          }
+        );
+      }
+
+      if (girlFloatEl) {
+        gsap.fromTo(
+          girlFloatEl,
+          { y: 0 },
+          {
+            y: 70,
+            ease: "none",
+            force3D: true,
+            scrollTrigger: heroScrollTrigger,
+          }
+        );
+      }
+
+      if (girlImg) {
+        gsap.fromTo(
+          girlImg,
+          { scale: 1, opacity: 1 },
+          {
+            scale: 0.94,
+            opacity: 0.4,
+            transformOrigin: "50% 100%",
+            ease: "none",
+            force3D: true,
+            scrollTrigger: heroScrollTrigger,
+          }
+        );
+      }
+
+      if (sparkleClusterEl) {
+        gsap.fromTo(
+          sparkleClusterEl,
+          { y: 0, rotate: 0, opacity: 1 },
+          {
+            y: -55,
+            rotate: 18,
+            opacity: 0,
+            ease: "none",
+            force3D: true,
+            scrollTrigger: heroScrollTrigger,
+          }
+        );
+      }
+
+      if (bottomGlowEl) {
+        gsap.fromTo(
+          bottomGlowEl,
+          { y: 0 },
+          {
+            y: 45,
+            ease: "none",
+            force3D: true,
+            scrollTrigger: heroScrollTrigger,
+          }
+        );
+      }
+
       handleResize = scheduleSync;
       window.addEventListener("resize", handleResize, { passive: true });
 
@@ -788,7 +872,10 @@ export default function Hero() {
 
       if (document.fonts?.ready) {
         document.fonts.ready.then(() => {
-          if (isMounted) syncCentering(true);
+          if (isMounted) {
+            syncCentering(true);
+            ScrollTrigger.refresh();
+          }
         });
       }
 
